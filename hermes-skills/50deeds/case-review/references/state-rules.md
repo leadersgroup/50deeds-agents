@@ -38,6 +38,16 @@ verify.
 - Name linkage: the grantor's name on the deed must link to the name on
   record title and to the trustee name in the trust (add "also known as"
   where they differ).
+- Registered (Land Court) land: the title reference in the new deed and
+  forms must cite the certificate of title issued to the current owner, read
+  from the Land Court transfer stamp on the vesting deed, not the grantor's
+  earlier certificate cited in that deed's body.
+- Trustee capacity must match across the deed, § 35 certificate, homestead
+  declaration and package. A sole trustee cannot be styled "Trustees" or
+  given plural pronouns unless the trust instrument makes that phrase part
+  of the trust's legal name. If the certificate's opening and its trust-name
+  paragraph disagree, flag the certificate for correction by the preparing
+  attorney before the deed is conformed to it.
 
 ## New Hampshire
 - House rule for revocable-trust transfers: do NOT claim the RSA 78-B:2 XXII
@@ -147,9 +157,12 @@ verify.
 ## Nevada
 - NRS 247.110 first-page layout: 1" margins, a clear 3"x3" box in the
   upper-right corner, 10-pt minimum type. Measure with
-  `scripts/measure_layout.py`.
+  `scripts/measure_layout.py`. Text that only partly overflows into the box,
+  and small labels or headings under 10 pt, are defects too, not just body
+  text.
 - NRS 111.312: name and address for tax statements (the grantee) and the
-  APN on the deed.
+  APN on the deed. "Same as above" is not enough when the block above names
+  the grantor, even if both share a street address; name the grantee.
 - NRS 239B.030 affirmation that the document contains no SSN; recorders can
   require it.
 - RPTT exemption NRS 375.090(7) (to or from a trust) requires "without
@@ -157,6 +170,10 @@ verify.
   valuable consideration" recital conflicts with it. Exemption (9) (to an
   entity the grantor owns 100%) fails when the individuals, not the trust,
   own the LLC. The Declaration of Value must match the deed.
+- Declaration of Value: the property type and any owner-occupied,
+  residential-rental or other abatement election are substantive choices,
+  not blanks left for signing. If they are missing or wrong and the
+  instructions don't tell the client to complete them, flag before release.
 - Recording goes to the county where the land is (Carson City mailing
   addresses are often in Douglas County).
 

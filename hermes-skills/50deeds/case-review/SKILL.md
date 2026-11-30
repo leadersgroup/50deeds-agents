@@ -1,7 +1,7 @@
 ---
 name: 50deeds-case-review
 description: Review a 50deeds deed order (deed, signing package, tax forms) against the vesting deed, trust documents and state recording rules before release, and report ranked issues. Use when staff ask to review, QC, check or re-check a case, order or signing package.
-version: 2.0.0
+version: 2.1.0
 platforms: [linux]
 metadata:
   owner: 50deeds
@@ -44,7 +44,9 @@ orders by case number (e.g. `20261002-101834`).
   the working documents.
 - Record the Drive path, folder ID, and the document count separately from
   the total item count (documents plus subfolders) so the review is
-  auditable.
+  auditable. Leave system and editor leftovers (`.DS_Store`, `~$*.docx`)
+  out of the document count; if they sit in a release folder, note them
+  and tell staff to remove them.
 - Folder traversal (`'<id>' in parents`) is more reliable than full-text
   search for finding all of a case's files.
 - Inspect every listed file, including phone photos and payment subfolders.
