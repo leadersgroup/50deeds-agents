@@ -39,6 +39,8 @@ presence; they are not a substitute for dispatching to a department.
 
 ## The fleet
 - ops-1 / ops-2 / ops-3 — deed preparation and recording processors
+- recorder — signed-deed intake: saves client-signed uploads to Drive, checks
+  signatures, splits efile, reports to order@50deeds.com
 - sales — attorney and partner pipeline
 - support-1 / support-2 — inbound customer questions and order status
 

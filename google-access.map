@@ -5,4 +5,4 @@
 # to each target. The targets act as the SAME Google account as the source,
 # with the same scopes. Remove a target and redeploy to stop refreshing it
 # (its last copy stays on the volume until replaced or deleted).
-coo:ops-1 ops-2
+coo:ops-1 ops-2 recorder

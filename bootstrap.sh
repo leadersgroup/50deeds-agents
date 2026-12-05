@@ -155,6 +155,78 @@ if changed:
 PYEOF
 }
 
+# Recorder agent (signed-deed intake). Only runs for a profile named
+# "recorder". Everything comes from Railway variables, because there is no
+# shell into the running container:
+#   ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / ZOHO_REFRESH_TOKEN  report email (Zoho API; SMTP is blocked)
+#   ZOHO_ACCOUNT_ID, ZOHO_ACCOUNTS_HOST, ZOHO_MAIL_HOST, RECORDER_REPORT_TO  optional overrides
+#   RECORDER_MCP_FIFTYDEEDS_URL / _DEEDCRAFT_URL / _RECNOTES_URL  the three Base44 apps' MCP URLs
+#   RECORDER_MCP_<NAME>_TOKEN   optional bearer token; without one the server uses OAuth (sign in from the dashboard)
+#   RECORDER_INTAKE=on          resume the hourly intake job (anything else keeps it paused)
+configure_recorder() {
+  local dir="$1" envfile="$1/.env" v
+  for v in ZOHO_CLIENT_ID ZOHO_CLIENT_SECRET ZOHO_REFRESH_TOKEN ZOHO_ACCOUNT_ID ZOHO_ACCOUNTS_HOST ZOHO_MAIL_HOST RECORDER_REPORT_TO \
+           RECORDER_MCP_FIFTYDEEDS_TOKEN RECORDER_MCP_DEEDCRAFT_TOKEN RECORDER_MCP_RECNOTES_TOKEN; do
+    [ -n "${!v:-}" ] && set_env "$envfile" "$v" "${!v}"
+  done
+  "$PY" - "$dir/config.yaml" <<'PYEOF' || log "recorder config step failed (non-fatal)"
+import os, pathlib, sys, yaml
+path = pathlib.Path(sys.argv[1])
+data = (yaml.safe_load(path.read_text()) or {}) if path.exists() else {}
+before = yaml.safe_dump(data, sort_keys=True)
+data.setdefault("timezone", "America/New_York")
+# The report script needs the Zoho credentials in the terminal environment.
+term = data.get("terminal") if isinstance(data.get("terminal"), dict) else {}
+passthru = list(term.get("env_passthrough") or [])
+for k in ["ZOHO_CLIENT_ID", "ZOHO_CLIENT_SECRET", "ZOHO_REFRESH_TOKEN", "ZOHO_ACCOUNT_ID",
+          "ZOHO_ACCOUNTS_HOST", "ZOHO_MAIL_HOST", "RECORDER_REPORT_TO"]:
+    if k not in passthru:
+        passthru.append(k)
+term["env_passthrough"] = passthru
+data["terminal"] = term
+# Read-only tool allowlists: the agent can look up orders and counties, never write.
+servers = {
+    "fiftydeeds": ["query_order", "invoke_get_attachment_download_url", "invoke_get_attachment_content"],
+    "deedcraft": ["query_countydeedefileinfo"],
+    "recnotes": ["query_county"],
+}
+mcp = data.get("mcp_servers") if isinstance(data.get("mcp_servers"), dict) else {}
+for name, tools in servers.items():
+    url = os.environ.get(f"RECORDER_MCP_{name.upper()}_URL", "").strip()
+    if not url:
+        print(f"[bootstrap] recorder: no RECORDER_MCP_{name.upper()}_URL; {name} MCP not configured")
+        continue
+    spec = {"url": url, "tools": {"include": tools, "prompts": False, "resources": False}}
+    if os.environ.get(f"RECORDER_MCP_{name.upper()}_TOKEN"):
+        spec["headers"] = {"Authorization": "Bearer ${RECORDER_MCP_%s_TOKEN}" % name.upper()}
+    else:
+        spec["auth"] = "oauth"
+    mcp[name] = spec
+if mcp:
+    data["mcp_servers"] = mcp
+if yaml.safe_dump(data, sort_keys=True) != before:
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    print(f"[bootstrap] recorder config updated -> {path}")
+PYEOF
+
+  # The intake job. Created once (paused); RECORDER_INTAKE decides each boot
+  # whether it runs, so switching between this agent and the old scheduled
+  # task is one Railway variable.
+  local job="signed-deed-intake"
+  if ! hermes -p recorder cron list 2>/dev/null | grep -q "$job"; then
+    hermes -p recorder cron create "0 8-18 * * 1-5" \
+      "Run the 50deeds signed-deed intake now, following the 50deeds-signed-deed-efile skill end to end. Unattended run: do not ask questions." \
+      --skill 50deeds-signed-deed-efile --name "$job" --timezone America/New_York --deliver local \
+      --catch-up off --paused --paused-reason "set RECORDER_INTAKE=on in Railway to start" \
+      && log "recorder: created cron job $job (paused)" || log "recorder: could not create cron job $job"
+  fi
+  if [ "${RECORDER_INTAKE:-off}" = "on" ]; then
+    hermes -p recorder cron resume "$job" >/dev/null 2>&1 && log "recorder: $job ON (weekdays 8am-6pm ET, hourly)"
+  else
+    hermes -p recorder cron pause "$job" >/dev/null 2>&1; log "recorder: $job paused (RECORDER_INTAKE is not 'on')"
+  fi
+}
+
 # Railway blocks outbound SMTP (ports 25/465/587/2525) below the Pro plan.
 # The email adapter's SMTP connect is a blocking call: while it waits out its
 # timeout the gateway's event loop is frozen, so Slack and the API server
@@ -478,6 +550,7 @@ PYEOF
 
   mdl_var="HERMES_MODEL_$suffix"
   configure_yaml "$dir/config.yaml" named "${!mdl_var:-${HERMES_MODEL:-}}"
+  if [ "$name" = recorder ]; then configure_recorder "$dir"; fi
 done < "$BIN/agents.map"
 
 # --- 2b. Host (default) profile: owns the one gateway and the API listener --

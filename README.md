@@ -165,6 +165,39 @@ dispatch --status ops-2 run_abc123
 Dispatches thread under a durable `coo-dispatch` conversation per agent, so
 the receiving department remembers the last thing you asked it.
 
+## The recorder agent (signed-deed intake)
+
+`recorder` replaces the "50deeds signed-deed intake" Claude scheduled task.
+Weekdays, hourly 8am–6pm Eastern, it finds client-uploaded signed deeds on
+orders in "Awaiting Signature", saves them to the case's Drive `signed/`
+folder, checks signatures and notary, splits `deed.pdf` and the recording
+forms into `signed/efile/`, looks up the vendor in DeedCraft, and emails
+order@50deeds.com from admin@50deeds.com. Procedure:
+`hermes-skills/50deeds/signed-deed-efile/`. Persona: `souls/recorder.md`.
+
+It does not touch vendor sites yet. Each order is reported "ready to stage on
+<vendor>" with the indexing data; ops stages and sends. A vendor section goes
+into the skill once ePN / CSC / Simplifile API access comes through.
+
+Railway variables (all set on the one `hermes` service):
+
+| Variable | What |
+|---|---|
+| `RECORDER_MCP_FIFTYDEEDS_URL` | MCP URL of the 50deeds.com Base44 app |
+| `RECORDER_MCP_DEEDCRAFT_URL` | MCP URL of LG-DeedCraft |
+| `RECORDER_MCP_RECNOTES_URL` | MCP URL of Recording Notes |
+| `RECORDER_MCP_<NAME>_TOKEN` | optional bearer token per app; without it the server uses OAuth, signed in once from the dashboard (recorder profile → MCP) |
+| `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_REFRESH_TOKEN` | Zoho API client (api-console.zoho.com, Self Client, scope `ZohoMail.messages.CREATE`) for the report email; SMTP is blocked on this plan |
+| `RECORDER_INTAKE` | `on` runs the hourly job; anything else keeps it paused |
+
+Drive uses coo's Google sign-in (`google-access.map`), which needs Drive write
+access. Every MCP tool is filtered to read-only lookups.
+
+Cut-over: set the variables, redeploy, check the deploy log for
+`recorder: created cron job signed-deed-intake`, ask the recorder for one
+manual run, then set `RECORDER_INTAKE=on` and pause the Claude scheduled task
+the same hour so the two never both process an upload.
+
 ## Adding an agent
 
 Add one line to `agents.map` (`name:port:` — the port is only used in legacy
