@@ -211,20 +211,30 @@ PYEOF
 
   # The intake job. Created once (paused); RECORDER_INTAKE decides each boot
   # whether it runs, so switching between this agent and the old scheduled
-  # task is one Railway variable.
-  local job="signed-deed-intake"
-  if ! hermes -p recorder cron list 2>/dev/null | grep -q "$job"; then
-    hermes -p recorder cron create "0 8-18 * * 1-5" \
+  # task is one Railway variable. Run as the hermes user (the profile's .env
+  # is 0600 hermes), and never let a cron CLI failure stop the bootstrap.
+  local job="signed-deed-intake" listing
+  fix_ownership
+  rec_cron() { if [ "$(id -u)" = 0 ] && command -v runuser >/dev/null; then runuser -u "$HERMES_USER" -- hermes -p recorder cron "$@"; else hermes -p recorder cron "$@"; fi; }
+  listing="$(rec_cron list 2>&1 || true)"
+  if ! printf '%s' "$listing" | grep -q "$job"; then
+    if rec_cron create "0 8-18 * * 1-5" \
       "Run the 50deeds signed-deed intake now, following the 50deeds-signed-deed-efile skill end to end. Unattended run: do not ask questions." \
       --skill 50deeds-signed-deed-efile --name "$job" --timezone America/New_York --deliver local \
-      --catch-up off --paused --paused-reason "set RECORDER_INTAKE=on in Railway to start" \
-      && log "recorder: created cron job $job (paused)" || log "recorder: could not create cron job $job"
+      --catch-up off --paused --paused-reason "set RECORDER_INTAKE=on in Railway to start" >/tmp/recorder-cron.log 2>&1; then
+      log "recorder: created cron job $job (paused)"
+    else
+      log "recorder: could not create cron job $job: $(tail -n 2 /tmp/recorder-cron.log | tr '\n' ' ' | cut -c1-300)"
+      return 0
+    fi
   fi
   if [ "${RECORDER_INTAKE:-off}" = "on" ]; then
-    hermes -p recorder cron resume "$job" >/dev/null 2>&1 && log "recorder: $job ON (weekdays 8am-6pm ET, hourly)"
+    if rec_cron resume "$job" >/dev/null 2>&1; then log "recorder: $job ON (weekdays 8am-6pm ET, hourly)"; else log "recorder: could not resume $job"; fi
   else
-    hermes -p recorder cron pause "$job" >/dev/null 2>&1; log "recorder: $job paused (RECORDER_INTAKE is not 'on')"
+    rec_cron pause "$job" >/dev/null 2>&1 || true
+    log "recorder: $job paused (RECORDER_INTAKE is not 'on')"
   fi
+  return 0
 }
 
 # Railway blocks outbound SMTP (ports 25/465/587/2525) below the Pro plan.
@@ -550,7 +560,7 @@ PYEOF
 
   mdl_var="HERMES_MODEL_$suffix"
   configure_yaml "$dir/config.yaml" named "${!mdl_var:-${HERMES_MODEL:-}}"
-  if [ "$name" = recorder ]; then configure_recorder "$dir"; fi
+  if [ "$name" = recorder ]; then configure_recorder "$dir" || log "recorder setup failed (non-fatal)"; fi
 done < "$BIN/agents.map"
 
 # --- 2b. Host (default) profile: owns the one gateway and the API listener --
