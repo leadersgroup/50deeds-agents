@@ -1,7 +1,7 @@
 ---
 name: 50deeds-case-review
 description: Review a 50deeds deed order (deed, signing package, tax forms) against the vesting deed, trust documents and state recording rules before release, and report ranked issues. Use when staff ask to review, QC, check or re-check a case, order or signing package.
-version: 2.1.0
+version: 2.2.0
 platforms: [linux]
 metadata:
   owner: 50deeds
@@ -154,6 +154,13 @@ line. Quote the exact text when you flag something.
   acknowledgment), is a BLOCKER: the new deed would sit outside the record
   chain. The usual cure is a corrective deed from the prior owner, recorded
   first.
+- If the grantor previously deeded the property away, a later assessor
+  listing in their name does not prove title came back. Search the
+  recorder's grantor/grantee index through today for a deed back to them.
+  If none appears, hold release: the current record owner must convey, or
+  the reviewing attorney must resolve a probate or other title cure first.
+  This matters most for Lady Bird, transfer-on-death and life-estate deeds,
+  which fail entirely if the grantor does not hold record title.
 - Trust grantor with no trust instrument or certificate of trust in the
   file: say so. On a high-value transfer, or when a trustee is on both sides
   (conveying to their own trust), hold release until authority is
@@ -201,6 +208,14 @@ line. Quote the exact text when you flag something.
 - Indexing instructions or abbreviated legals carry everything the state
   requires (e.g. Mississippi § 89-5-33(3): section, township, range and at
   least one quarter section).
+- Lady Bird / enhanced life estate deeds: the deed expressly reserves
+  lifetime possession and the unrestricted power to sell, convey, mortgage,
+  gift, revoke and change remainder beneficiaries without their joinder.
+  Every remainder beneficiary's name and address matches the intake.
+  Survivorship, per-stirpes substitution, alternate takers and
+  lapse-to-estate clauses are estate-planning choices: if the intake names
+  the beneficiaries but does not choose these, list them under CONFIRM WITH
+  CLIENT rather than accepting the template defaults.
 - Tax statements go to the party who will owe the taxes (usually the
   grantee; the life tenant on a life-estate deed).
 - State statutory recitals present (confidentiality notices, true
