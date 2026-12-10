@@ -9,6 +9,21 @@ RUN apt-get update \
 
 # Hermes v0.23 dropped PyYAML from its venv; bootstrap's config step imports yaml.
 RUN /opt/hermes/.venv/bin/python -m ensurepip --upgrade && /opt/hermes/.venv/bin/python -m pip install --no-cache-dir pyyaml
+
+# The resend-email-platform plugin imports `env_bool` from Hermes' utils, which
+# v0.23 renamed (env_var_enabled / is_truthy_value), so the plugin failed to
+# load ("cannot import name 'env_bool'"). Add a compatible env_bool back. It is
+# only appended when missing, so a Hermes upgrade that has one keeps its own.
+RUN grep -q '^def env_bool' /opt/hermes/utils.py || printf '%s\n' '' \
+      '' \
+      'def env_bool(name: str, default: bool = False) -> bool:' \
+      '    """Compatibility shim (50deeds-agents image): True when env var `name` is truthy; `default` when unset or blank."""' \
+      '    value = os.getenv(name)' \
+      '    if value is None or not str(value).strip():' \
+      '        return bool(default)' \
+      '    return is_truthy_value(value, default=bool(default))' \
+      >> /opt/hermes/utils.py \
+    && /opt/hermes/.venv/bin/python -c "import sys; sys.path.insert(0, '/opt/hermes'); import os; os.environ['X_T']='yes'; from utils import env_bool; assert env_bool('X_T') and not env_bool('X_UNSET') and env_bool('X_UNSET', True); print('utils.env_bool ok')"
 # Agent Python libraries (see requirements-agents.txt). Installed into their
 # own directory and appended to the Hermes venv's import path with a .pth
 # file: Hermes' own packages still win on any version conflict, and the
