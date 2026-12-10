@@ -259,6 +259,34 @@ park_email() {
     mv "$tmp" "$envfile"; chmod 600 "$envfile"
     log "email adapter disabled for $label (SMTP is blocked on this plan; settings parked in .env.email-parked, set HERMES_EMAIL=1 to restore)"
   fi
+  resend_from "$dir" "$label"
+}
+
+# The resend-email-platform plugin sends over Resend's HTTPS API (no SMTP), and
+# builds its From header from EMAIL_ADDRESS. Parking took that away too, so
+# Resend refused every send ("422 The domain is invalid"). For a profile with
+# RESEND_API_KEY, put back only EMAIL_ADDRESS: the Railway variable
+# RESEND_FROM_<AGENT> (e.g. RESEND_FROM_COO) wins, else the parked value. No
+# SMTP/IMAP host or password comes back, so the blocking SMTP adapter stays off.
+#   resend_from <profile dir> <label>
+resend_from() {
+  local dir="$1" label="$2" envfile="$1/.env" parked="$1/.env.email-parked" var from tmp
+  [ "${HERMES_EMAIL:-0}" = "1" ] && return 0
+  grep -q '^RESEND_API_KEY=.' "$envfile" 2>/dev/null || return 0
+  var="RESEND_FROM_$(printf '%s' "${label%% *}" | tr '[:lower:]-' '[:upper:]_')"
+  from="${!var:-}"
+  if [ -z "$from" ] && [ -s "$parked" ]; then
+    from="$(grep -m1 '^EMAIL_ADDRESS=' "$parked" | cut -d= -f2- | tr -d '"'"'"' ')"
+  fi
+  if [ -z "$from" ]; then
+    log "resend: $label has RESEND_API_KEY but no From address (set $var in Railway)"
+    return 0
+  fi
+  case "$from" in *@*.*) ;; *) log "resend: $var='$from' is not an email address; ignored"; return 0 ;; esac
+  tmp="$(mktemp)"; grep -v '^EMAIL_ADDRESS=' "$envfile" > "$tmp" || true
+  printf 'EMAIL_ADDRESS=%s\n' "$from" >> "$tmp"
+  mv "$tmp" "$envfile"; chmod 600 "$envfile"
+  log "resend: $label sends as $from (EMAIL_ADDRESS only; SMTP stays parked)"
 }
 
 # --- 0. Disk guard ----------------------------------------------------------
