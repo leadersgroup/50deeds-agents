@@ -1,4 +1,4 @@
-FROM nousresearch/hermes-agent:v0.23.1
+FROM nousresearch/hermes-agent:v1.0.0
 
 USER root
 
@@ -14,15 +14,21 @@ RUN /opt/hermes/.venv/bin/python -m ensurepip --upgrade && /opt/hermes/.venv/bin
 # v0.23 renamed (env_var_enabled / is_truthy_value), so the plugin failed to
 # load ("cannot import name 'env_bool'"). Add a compatible env_bool back. It is
 # only appended when missing, so a Hermes upgrade that has one keeps its own.
-RUN grep -q '^def env_bool' /opt/hermes/utils.py || printf '%s\n' '' \
+# Hermes 1.0 turned utils.py into a utils/ package, so the shim goes into
+# utils/__init__.py there (utils.py on older images). It imports what it needs
+# itself, since the package __init__ does not import os.
+RUN U=/opt/hermes/utils/__init__.py; [ -f "$U" ] || U=/opt/hermes/utils.py; \
+    test -f "$U" \
+    && { grep -q '^def env_bool' "$U" || printf '%s\n' '' \
       '' \
       'def env_bool(name: str, default: bool = False) -> bool:' \
       '    """Compatibility shim (50deeds-agents image): True when env var `name` is truthy; `default` when unset or blank."""' \
-      '    value = os.getenv(name)' \
+      '    import os as _os' \
+      '    value = _os.getenv(name)' \
       '    if value is None or not str(value).strip():' \
       '        return bool(default)' \
       '    return is_truthy_value(value, default=bool(default))' \
-      >> /opt/hermes/utils.py \
+      >> "$U"; } \
     && /opt/hermes/.venv/bin/python -c "import sys; sys.path.insert(0, '/opt/hermes'); import os; os.environ['X_T']='yes'; from utils import env_bool; assert env_bool('X_T') and not env_bool('X_UNSET') and env_bool('X_UNSET', True); print('utils.env_bool ok')"
 # Agent Python libraries (see requirements-agents.txt). Installed into their
 # own directory and appended to the Hermes venv's import path with a .pth
