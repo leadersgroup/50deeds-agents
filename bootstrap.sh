@@ -530,11 +530,28 @@ for name in $RETIRED_AGENTS; do
       hermes -p "$name" cron pause "$job" >/dev/null 2>&1 || true
     fi
   done
-  dest="$DATA/retired/$name-$(date -u +%Y%m%d%H%M)"
-  mkdir -p "$DATA/retired"
-  if mv "$dir" "$dest"; then log "retired agent $name: profile moved to ${dest#"$DATA"/} (gateway no longer serves it)"
-  else log "retired agent $name: could not move $dir"; fi
+  # A profile with real data is kept under retired/; an empty shell (Hermes
+  # recreates one while the name is still registered) is just removed.
+  if [ -e "$dir/state.db" ] || [ -e "$dir/.env" ] || [ -d "$dir/cron" ]; then
+    dest="$DATA/retired/$name-$(date -u +%Y%m%d%H%M)"
+    mkdir -p "$DATA/retired"
+    if mv "$dir" "$dest"; then log "retired agent $name: profile moved to ${dest#"$DATA"/}"
+    else log "retired agent $name: could not move $dir"; fi
+  else
+    rm -rf "$dir" && log "retired agent $name: removed empty profile shell"
+  fi
 done
+# Unregister retired names so Hermes stops recreating and loading them.
+for name in $RETIRED_AGENTS; do
+  case " ${AGENTS[*]} " in *" $name "*) continue ;; esac
+  hermes_as() { if [ "$(id -u)" = 0 ] && command -v runuser >/dev/null; then timeout 30 runuser -u "$HERMES_USER" -- "$@"; else timeout 30 "$@"; fi; }
+  if hermes_as hermes profile list 2>/dev/null | grep -qw "$name"; then
+    out="$( (hermes_as hermes profile delete "$name" --yes || hermes_as hermes profile delete "$name" -y) </dev/null 2>&1 | tail -n 2 | tr '\n' ' ' | cut -c1-300 || true)"
+    log "retired agent $name: hermes profile delete -> ${out:-done}"
+    if [ -d "$PROFILES/$name" ] && [ ! -e "$PROFILES/$name/state.db" ]; then rm -rf "$PROFILES/$name"; fi
+  fi
+done
+log "profiles on disk: $(ls "$PROFILES" 2>/dev/null | tr '\n' ' ' || true)"
 # Skills from the repo are copied into every profile; a skill deleted from the
 # repo stays installed until removed here.
 for rel in $RETIRED_SKILLS; do
