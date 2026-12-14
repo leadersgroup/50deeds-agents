@@ -155,88 +155,6 @@ if changed:
 PYEOF
 }
 
-# Recorder agent (signed-deed intake). Only runs for a profile named
-# "recorder". Everything comes from Railway variables, because there is no
-# shell into the running container:
-#   ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / ZOHO_REFRESH_TOKEN  report email (Zoho API; SMTP is blocked)
-#   ZOHO_ACCOUNT_ID, ZOHO_ACCOUNTS_HOST, ZOHO_MAIL_HOST, RECORDER_REPORT_TO  optional overrides
-#   RECORDER_MCP_FIFTYDEEDS_URL / _DEEDCRAFT_URL / _RECNOTES_URL  the three Base44 apps' MCP URLs
-#   RECORDER_MCP_<NAME>_TOKEN   optional bearer token; without one the server uses OAuth (sign in from the dashboard)
-#   RECORDER_INTAKE=on          resume the hourly intake job (anything else keeps it paused)
-configure_recorder() {
-  local dir="$1" envfile="$1/.env" v
-  for v in ZOHO_CLIENT_ID ZOHO_CLIENT_SECRET ZOHO_REFRESH_TOKEN ZOHO_ACCOUNT_ID ZOHO_ACCOUNTS_HOST ZOHO_MAIL_HOST RECORDER_REPORT_TO \
-           RECORDER_MCP_FIFTYDEEDS_TOKEN RECORDER_MCP_DEEDCRAFT_TOKEN RECORDER_MCP_RECNOTES_TOKEN; do
-    [ -n "${!v:-}" ] && set_env "$envfile" "$v" "${!v}"
-  done
-  "$PY" - "$dir/config.yaml" <<'PYEOF' || log "recorder config step failed (non-fatal)"
-import os, pathlib, sys, yaml
-path = pathlib.Path(sys.argv[1])
-data = (yaml.safe_load(path.read_text()) or {}) if path.exists() else {}
-before = yaml.safe_dump(data, sort_keys=True)
-data.setdefault("timezone", "America/New_York")
-# The report script needs the Zoho credentials in the terminal environment.
-term = data.get("terminal") if isinstance(data.get("terminal"), dict) else {}
-passthru = list(term.get("env_passthrough") or [])
-for k in ["ZOHO_CLIENT_ID", "ZOHO_CLIENT_SECRET", "ZOHO_REFRESH_TOKEN", "ZOHO_ACCOUNT_ID",
-          "ZOHO_ACCOUNTS_HOST", "ZOHO_MAIL_HOST", "RECORDER_REPORT_TO"]:
-    if k not in passthru:
-        passthru.append(k)
-term["env_passthrough"] = passthru
-data["terminal"] = term
-# Read-only tool allowlists: the agent can look up orders and counties, never write.
-servers = {
-    "fiftydeeds": ["query_order", "invoke_get_attachment_download_url", "invoke_get_attachment_content"],
-    "deedcraft": ["query_countydeedefileinfo"],
-    "recnotes": ["query_county"],
-}
-mcp = data.get("mcp_servers") if isinstance(data.get("mcp_servers"), dict) else {}
-for name, tools in servers.items():
-    url = os.environ.get(f"RECORDER_MCP_{name.upper()}_URL", "").strip()
-    if not url:
-        print(f"[bootstrap] recorder: no RECORDER_MCP_{name.upper()}_URL; {name} MCP not configured")
-        continue
-    spec = {"url": url, "tools": {"include": tools, "prompts": False, "resources": False}}
-    if os.environ.get(f"RECORDER_MCP_{name.upper()}_TOKEN"):
-        spec["headers"] = {"Authorization": "Bearer ${RECORDER_MCP_%s_TOKEN}" % name.upper()}
-    else:
-        spec["auth"] = "oauth"
-    mcp[name] = spec
-if mcp:
-    data["mcp_servers"] = mcp
-if yaml.safe_dump(data, sort_keys=True) != before:
-    path.write_text(yaml.safe_dump(data, sort_keys=False))
-    print(f"[bootstrap] recorder config updated -> {path}")
-PYEOF
-
-  # The intake job. Created once (paused); RECORDER_INTAKE decides each boot
-  # whether it runs, so switching between this agent and the old scheduled
-  # task is one Railway variable. Run as the hermes user (the profile's .env
-  # is 0600 hermes), and never let a cron CLI failure stop the bootstrap.
-  local job="signed-deed-intake" listing
-  fix_ownership
-  rec_cron() { if [ "$(id -u)" = 0 ] && command -v runuser >/dev/null; then runuser -u "$HERMES_USER" -- hermes -p recorder cron "$@"; else hermes -p recorder cron "$@"; fi; }
-  listing="$(rec_cron list 2>&1 || true)"
-  if ! printf '%s' "$listing" | grep -q "$job"; then
-    if rec_cron create "0 8-18 * * 1-5" \
-      "Run the 50deeds signed-deed intake now, following the 50deeds-signed-deed-efile skill end to end. Unattended run: do not ask questions." \
-      --skill 50deeds-signed-deed-efile --name "$job" --timezone America/New_York --deliver local \
-      --catch-up off --paused --paused-reason "set RECORDER_INTAKE=on in Railway to start" >/tmp/recorder-cron.log 2>&1; then
-      log "recorder: created cron job $job (paused)"
-    else
-      log "recorder: could not create cron job $job: $(tail -n 2 /tmp/recorder-cron.log | tr '\n' ' ' | cut -c1-300)"
-      return 0
-    fi
-  fi
-  if [ "${RECORDER_INTAKE:-off}" = "on" ]; then
-    if rec_cron resume "$job" >/dev/null 2>&1; then log "recorder: $job ON (weekdays 8am-6pm ET, hourly)"; else log "recorder: could not resume $job"; fi
-  else
-    rec_cron pause "$job" >/dev/null 2>&1 || true
-    log "recorder: $job paused (RECORDER_INTAKE is not 'on')"
-  fi
-  return 0
-}
-
 # Railway blocks outbound SMTP (ports 25/465/587/2525) below the Pro plan.
 # The email adapter's SMTP connect is a blocking call: while it waits out its
 # timeout the gateway's event loop is frozen, so Slack and the API server
@@ -588,8 +506,44 @@ PYEOF
 
   mdl_var="HERMES_MODEL_$suffix"
   configure_yaml "$dir/config.yaml" named "${!mdl_var:-${HERMES_MODEL:-}}"
-  if [ "$name" = recorder ]; then configure_recorder "$dir" || log "recorder setup failed (non-fatal)"; fi
 done < "$BIN/agents.map"
+
+# --- 2a. Retired agents --------------------------------------------------------
+# The multiplexed gateway serves every directory under $PROFILES, so taking a
+# line out of agents.map is not enough: the profile (its Slack app, cron jobs,
+# MCP config) would keep running. A profile named here that is no longer in
+# agents.map has its cron jobs paused and is moved to $DATA/retired/, out of
+# the gateway's reach. Nothing is deleted; remove the retired copy later with
+# HERMES_PRUNE_EXTRA=retired/<name>-<date> if it is not needed.
+#   recorder: signed-deed intake, replaced Dec 2026 by the standalone
+#             50deeds-signed-deed-intake-agent service.
+RETIRED_AGENTS="recorder"
+RETIRED_SKILLS="50deeds/signed-deed-efile"
+for name in $RETIRED_AGENTS; do
+  case " ${AGENTS[*]} " in *" $name "*) log "retired agent $name is back in agents.map — leaving it alone"; continue ;; esac
+  dir="$PROFILES/$name"
+  [ -d "$dir" ] || continue
+  for job in signed-deed-intake; do
+    if [ "$(id -u)" = 0 ] && command -v runuser >/dev/null; then
+      runuser -u "$HERMES_USER" -- hermes -p "$name" cron pause "$job" >/dev/null 2>&1 || true
+    else
+      hermes -p "$name" cron pause "$job" >/dev/null 2>&1 || true
+    fi
+  done
+  dest="$DATA/retired/$name-$(date -u +%Y%m%d%H%M)"
+  mkdir -p "$DATA/retired"
+  if mv "$dir" "$dest"; then log "retired agent $name: profile moved to ${dest#"$DATA"/} (gateway no longer serves it)"
+  else log "retired agent $name: could not move $dir"; fi
+done
+# Skills from the repo are copied into every profile; a skill deleted from the
+# repo stays installed until removed here.
+for rel in $RETIRED_SKILLS; do
+  for name in "${AGENTS[@]}"; do
+    for d in "$PROFILES/$name/skills/$rel" "$DATA/skill-baseline/$name/$rel"; do
+      [ -d "$d" ] && rm -rf "$d" && log "removed retired skill $rel ($d)"
+    done
+  done
+done
 
 # --- 2b. Host (default) profile: owns the one gateway and the API listener --
 # Its home is $DATA itself. It carries no Slack app and no persona of its
